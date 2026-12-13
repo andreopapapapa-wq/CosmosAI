@@ -1,7 +1,9 @@
 name: Build APK
 on: [push, workflow_dispatch]
+
 env:
   GODOT_VERSION: 4.3
+
 jobs:
   android:
     runs-on: ubuntu-latest
@@ -9,23 +11,39 @@ jobs:
       image: barichello/godot-ci:4.3
     steps:
       - uses: actions/checkout@v4
+
       - name: Setup
         run: |
-          mkdir -p ~/.local/share/godot/export_templates ~/.config/godot build
+          mkdir -p ~/.local/share/godot/export_templates ~/.config/godot build .godot/editor .godot/imported
           mv /root/.local/share/godot/export_templates/${GODOT_VERSION}.stable ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable || true
           cp -r /root/.config/godot/. ~/.config/godot/ 2>/dev/null || true
+          
           JH=$(dirname $(dirname $(readlink -f $(which keytool))))
-          if ! ls ~/.config/godot/editor_settings-*.tres >/dev/null 2>&1; then printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\n' > ~/.config/godot/editor_settings-4.tres; fi
-          for f in ~/.config/godot/editor_settings-*.tres; do printf 'export/android/android_sdk_path = "/usr/lib/android-sdk"\nexport/android/java_sdk_path = "%s"\n' "$JH" >> "$f"; done
-          ls -la ~/.config/godot /usr/lib/android-sdk
+          
+          if ! ls ~/.config/godot/editor_settings-*.tres >/dev/null 2>&1; then 
+            printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\n' > ~/.config/godot/editor_settings-4.tres
+          fi
+          
+          for f in ~/.config/godot/editor_settings-*.tres; do 
+            printf 'export/android/android_sdk_path = "/usr/lib/android-sdk"\nexport/android/java_sdk_path = "%s"\n' "$JH" >> "$f"
+          done
+          
           echo "JAVA_HOME=$JH" >> $GITHUB_ENV
-          mkdir -p .godot/editor .godot/imported
-          chmod -R a+rwX .
+          
+          # Даем права на запись для всего проекта, включая скрытые папки
+          chmod -R 777 . 
+
       - name: Import
         run: godot --headless --verbose --import || true
+
       - name: Export APK
-        run: godot --headless --verbose --export-debug "Android" build/RocketSim.apk
-      - uses: actions/upload-artifact@v4
+        run: |
+          # Еще раз проверяем права перед экспортом
+          chmod -R 777 .
+          godot --headless --verbose --export-debug "Android" build/RocketSim.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
           name: rocket-sim-apk
           path: build/RocketSim.apk
