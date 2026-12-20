@@ -90,15 +90,51 @@ var drag_i := -1
 var drag_x0 := 0.0
 var drag_y0 := 0.0
 var drag_acc := Vector2.ZERO
-var cam_yaw := 0.0
+var cam_yaw := .36
 var cam_pitch := 0.25
-var cam_dist := 30.0
+var cam_dist := 24.0
 var ship: Node3D
 var body: Node3D
 var planet: MeshInstance3D
 var sky_mat := ShaderMaterial.new()
 var sunlight := Vector3.UP
 var cylinders := {}
+const Hull = preload("res://hull.gd")
+var hulls := {}
+
+func skin(key: String, profile: Array, paint: String) -> MeshInstance3D:
+	if not hulls.has(key):
+		hulls[key] = Hull.fin() if key == "fin" else Hull.lathe(profile, 24)
+	var panel := MeshInstance3D.new()
+	panel.mesh = hulls[key]
+	panel.material_override = mat(paint, 1.0)
+	return panel
+
+func engine(parent: Node3D, radius: float, length_m: float, offset: Vector3):
+	var bell := skin("bell", [
+		Vector2(.001,.65), Vector2(.28,.65),
+		Vector2(.45,.36), Vector2(.79,.09), Vector2(.96,0),
+		Vector2(1,0), Vector2(1,.045), Vector2(.82,.13),
+		Vector2(.51,.39), Vector2(.35,.64), Vector2(.49,.74),
+		Vector2(.49,.91), Vector2(.72,.93), Vector2(.72,1)], "k")
+	bell.scale = Vector3(radius,length_m,radius)
+	bell.position = offset
+	parent.add_child(bell)
+	parent.add_child(cyl(radius*.53,radius*.53,length_m*.09,"g",offset+Vector3.UP*length_m*.83))
+
+func starter() -> Array:
+	return [
+		{"id":"pod","x":0.0,"y":16.1,"sym":1,"grp":3},
+		{"id":"tM","x":0.0,"y":11.1,"sym":1,"grp":2},
+		{"id":"eS","x":0.0,"y":9.6,"sym":1,"grp":2},
+		{"id":"dec","x":0.0,"y":9.0,"sym":1,"grp":1},
+		{"id":"tL","x":0.0,"y":1.0,"sym":1,"grp":1},
+		{"id":"eL","x":0.0,"y":-1.5,"sym":1,"grp":1},
+		{"id":"bst","x":2.18,"y":-1.4,"sym":2,"grp":1},
+		{"id":"fin","x":1.5,"y":1.0,"sym":4,"grp":1,"angle":PI/4.0},
+		{"id":"chute","x":1.36,"y":16.28,"sym":2,"grp":3}
+	]
+
 var cam: Camera3D
 var env: Environment
 var om := ImmediateMesh.new()
@@ -245,7 +281,10 @@ func mesh_part(id: String, hl: bool) -> Node3D:
 	var L: float = PARTS[id][1]
 	match id:
 		"pod":
-			n.add_child(cyl(.5, 1.5, L, "w", Vector3(0, L / 2, 0)))
+			n.add_child(skin("pod", [Vector2(1.48,.14),Vector2(1.5,.32),
+				Vector2(1.4,.62),Vector2(.78,1.96),Vector2(.51,2.32),
+				Vector2(.3,2.5),Vector2(.12,2.58),Vector2(.001,2.6)],"w"))
+			n.add_child(cyl(.64,.74,.13,"k",Vector3.UP*2.08))
 			n.add_child(cyl(1.5, 1.5, .2, "k", Vector3(0, .1, 0)))
 		"cab":
 			n.add_child(cyl(1.5, 1.5, L, "w", Vector3(0, L / 2, 0)))
@@ -257,23 +296,22 @@ func mesh_part(id: String, hl: bool) -> Node3D:
 			n.add_child(win)
 		"tS", "tM", "tL": n.add_child(cyl(1.5, 1.5, L, "o" if id == "tM" else "w", Vector3(0, L / 2, 0)))
 		"dec": n.add_child(cyl(1.55, 1.55, L, "k", Vector3(0, L / 2, 0)))
-		"eS": n.add_child(cyl(.4, .9, L, "k", Vector3(0, L / 2, 0)))
-		"eL": n.add_child(cyl(.6, 1.4, L, "k", Vector3(0, L / 2, 0)))
-		"eC":
-			for i in 3:
-				var a := TAU * i / 3.0
-				n.add_child(cyl(.3, .65, L, "k", Vector3(cos(a) * .85, L / 2, sin(a) * .85)))
+		"eS","eL","eV","eI","eC":
+			var radius: float = {"eL":1.4,"eV":1.7,"eS":.9,"eC":.65,"eI":.5}[id]
+			n.add_child(cyl(1.48,1.32,L*.18,"g",Vector3.UP*L*.91))
+			for i in (3 if id == "eC" else 1):
+				var angle := TAU*i/3.0
+				var offset := Vector3(cos(angle),0,sin(angle))*.85 if id == "eC" else Vector3.ZERO
+				engine(n,radius,L*.85,offset)
 		"bst":
-			n.add_child(cyl(.7, .7, L - 1.2, "r", Vector3(0, .6 + (L - 1.2) / 2, 0)))
-			n.add_child(cyl(0, .7, 1.2, "r", Vector3(0, L - .6, 0)))
-			n.add_child(cyl(.3, .55, .6, "k", Vector3(0, .3, 0)))
+			n.add_child(skin("booster", [Vector2(.5,.49),Vector2(.69,.86),
+				Vector2(.7,1),Vector2(.7,6.35),Vector2(.59,6.94),
+				Vector2(.35,7.53),Vector2(.001,8)],"w"))
+			for y in [1.1,6.2]:
+				n.add_child(cyl(.72,.72,.24,"r",Vector3.UP*y))
+			engine(n,.55,.6,Vector3.ZERO)
 		"fin":
-			var f := MeshInstance3D.new()
-			f.mesh = BoxMesh.new()
-			f.scale = Vector3(1.4, L, .12)
-			f.position = Vector3(.7, L / 2, 0)
-			f.material_override = mat("g", L)
-			n.add_child(f)
+			n.add_child(skin("fin", [], "r"))
 		"chute":
 			n.add_child(cyl(.35, .35, L, "r", Vector3(0, L / 2, 0)))
 			var cp := MeshInstance3D.new()
@@ -317,8 +355,6 @@ func mesh_part(id: String, hl: bool) -> Node3D:
 			n.add_child(cyl(.6, .05, .2, "g", Vector3(0, L, 0)))
 		"hsh": n.add_child(cyl(1.55, 1.5, L, "k", Vector3(0, L / 2, 0)))
 		"dock": n.add_child(cyl(1.0, 1.3, L, "g", Vector3(0, L / 2, 0)))
-		"eI": n.add_child(cyl(.35, .5, L, "g", Vector3(0, L / 2, 0)))
-		"eV": n.add_child(cyl(.5, 1.7, L, "k", Vector3(0, L / 2, 0)))
 		"cube": n.add_child(box(3.0, L, 3.0, "w", Vector3(0, L / 2, 0)))
 		"cone": n.add_child(cyl(.75, 1.5, L, "w", Vector3(0, L / 2, 0)))
 		"nose": n.add_child(cyl(0, 1.5, L, "w", Vector3(0, L / 2, 0)))
@@ -330,8 +366,8 @@ func mesh_part(id: String, hl: bool) -> Node3D:
 		n.add_child(box(.16,L-.4,.1,"g",Vector3(0,L*.5,1.51)))
 	if id == "pod":
 		for side in [-1.0,1.0]:
-			var frame := box(.64,.55,.12,"g",Vector3(side*.48,1.52,.83))
-			frame.rotation = Vector3(-.36,side*.52,0)
+			var frame := box(.64,.55,.12,"g",Vector3(side*.48,1.52,.89))
+			frame.rotation = Vector3(-.44,side*.5,0)
 			n.add_child(frame)
 			var glass := box(.54,.44,.08,"k",frame.position + frame.basis.z*.07)
 			glass.rotation = frame.rotation
@@ -358,7 +394,7 @@ func _ready():
 	flame_mat.shader = preload("res://exhaust.gdshader")
 	parts = saved_parts.duplicate(true)
 	if parts.is_empty():
-		parts = [{"id": "pod", "x": 0.0, "y": 0.0, "sym": 1, "grp": 4}]
+		parts = starter()
 	env = Environment.new()
 	env.background_mode = Environment.BG_COLOR
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -390,7 +426,7 @@ func _ready():
 	build_ship()
 
 func build_sky():
-	var img := Image.create(2048, 1024, false, Image.FORMAT_RGBA8)
+	var img := Image.create(2048, 1024, false, Image.FORMAT_RGB8)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 312
 	for i in 6500:
@@ -429,7 +465,7 @@ func build_ship():
 		var d = PARTS[p.id]
 		var cnt: int = p.sym if absf(p.x) > 0.01 else 1
 		for k in cnt:
-			var ang := TAU * k / cnt
+			var ang := TAU * k / cnt + float(p.get("angle", 0.0))
 			var node := mesh_part(p.id, i == sel and mode == "build")
 			node.position = Vector3(cos(ang) * p.x, p.y - yoff, sin(ang) * p.x)
 			node.rotation.y = -ang
@@ -468,7 +504,7 @@ func build_ship():
 		px = 0.0
 		py = R - gy
 		pz = 0.0
-		cam_dist = maxf(cam_dist, ship_h * 1.5)
+		cam_dist = maxf(cam_dist, ship_h * 1.14)
 		update_info()
 	else:
 		px = 0.0
@@ -719,6 +755,7 @@ func fire(pos: Vector3, amt: int, spd: float):
 	var mt := StandardMaterial3D.new()
 	mt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mt.vertex_color_use_as_albedo = true
+	mt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	sm.material = mt
 	p.mesh = sm
 	p.direction = Vector3.UP
@@ -736,6 +773,26 @@ func fire(pos: Vector3, amt: int, spd: float):
 	add_child(p)
 	p.emitting = true
 
+# Отрываем реальные детали модели, сохраняя их положение в мире.
+func fracture(part: Node3D, impulse: Vector3):
+	for piece in part.get_children():
+		if debris.size() >= 48:
+			part.queue_free()
+			return
+		if not piece.visible:
+			piece.queue_free()
+			continue
+		if not (piece is MeshInstance3D):
+			continue
+		piece.reparent(self)
+		var kick := impulse + rnd3()*12.0
+		debris.append({"n":piece,"rel":piece.position,"v":kick,
+			"av":rnd3()*10.0,"life":randf_range(5.0,10.0)})
+	if part.get_children().all(func(child): return child.is_queued_for_deletion()):
+		part.queue_free()
+	else:
+		debris.append({"n":part,"rel":part.position,"v":impulse,"av":rnd3()*4.0,"life":9.0})
+
 func explode(reason: String):
 	if wreck:
 		return
@@ -751,9 +808,9 @@ func explode(reason: String):
 		var n: Node3D = e.node
 		n.reparent(self)
 		var dirv: Vector3 = (bs * (e.pos - com)).normalized() + Vector3(randf() - .5, randf() - .2, randf() - .5)
-		debris.append({"n": n, "rel": n.position, "v": dirv.normalized() * randf_range(8.0, 35.0), "av": rnd3() * 6.0})
-	fire(Vector3.ZERO, 160, 45.0)
-	fire(Vector3.ZERO, 70, 14.0)
+		fracture(n, dirv.normalized() * clampf(vel.length()*.18, 8.0, 38.0))
+	fire(Vector3.ZERO, 85, 36.0)
+	fire(Vector3.ZERO, 36, 12.0)
 
 func burn_part(e):
 	e.alive = false
@@ -777,6 +834,7 @@ func thermal(dt: float, rho: float, sp: float, sgn: float):
 	var qs := 2.0e-3 * sqrt(rho / 0.5) * sp * sp * sp if hot else 0.0
 	var worst := 0.0
 	var dead := []
+		var air := exp(-maxf(h,0.0)/5600.0) if h < ATM else 0.0
 	for e in fp:
 		if not e.alive:
 			continue
@@ -1361,11 +1419,13 @@ func _process(d: float):
 		var r0 := sqrt(px * px + py * py + pz * pz)
 		var acc := bs.y * (T_now / tmass) if not wreck else Vector3.ZERO
 		var dead := []
+		var air := exp(-maxf(h,0.0)/5600.0) if h < ATM else 0.0
 		for dbr in debris:
 			if state == "crash":
 				dbr.v -= nn * 9.8 * d
 			else:
 				dbr.v -= acc * d
+			dbr.v *= exp(-air*.38*d)
 			dbr.rel += dbr.v * d
 			var alt: float = (r0 - R) + dbr.rel.dot(nn)
 			if alt < 0.0:
@@ -1381,7 +1441,7 @@ func _process(d: float):
 				dbr.life -= d
 				if dbr.life <= 0.0:
 					dead.append(dbr)
-			elif dbr.rel.length() > 8000.0:
+			elif dbr.rel.length_squared() > 64000000.0:
 				dead.append(dbr)
 		for dbr in dead:
 			dbr.n.queue_free()

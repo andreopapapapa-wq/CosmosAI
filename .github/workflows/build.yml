@@ -36,6 +36,26 @@ jobs:
       - name: Import
         run: godot --headless --verbose --import || true
 
+      - name: Check flight and destruction
+        run: |
+          timeout 90 godot --headless --script res://smoke.gd > smoke.log 2>&1 || { cat smoke.log; exit 1; }
+          cat smoke.log
+          grep -q FLIGHT_OK smoke.log
+          ! grep -E 'SCRIPT ERROR|SHADER ERROR' smoke.log
+
+      - name: Export 32-bit APK
+        run: |
+          godot --headless --export-debug Android32 build/RocketSim-32.apk
+          unzip -Z1 build/RocketSim-32.apk > apk-files.txt
+          grep '^lib/armeabi-v7a/.*[.]so$' apk-files.txt
+          grep '^lib/x86/.*[.]so$' apk-files.txt
+          ! grep -E '^lib/(arm64-v8a|x86_64)/' apk-files.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RocketSim-Android-32
+          path: build/RocketSim-32.apk
+
       - name: Export APK
         run: |
           # Еще раз проверяем права перед экспортом
