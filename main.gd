@@ -96,7 +96,9 @@ var cam_dist := 30.0
 var ship: Node3D
 var body: Node3D
 var planet: MeshInstance3D
-var stars: MeshInstance3D
+var sky_mat := ShaderMaterial.new()
+var sunlight := Vector3.UP
+var cylinders := {}
 var cam: Camera3D
 var env: Environment
 var om := ImmediateMesh.new()
@@ -109,7 +111,7 @@ var touches := {}
 var btns := {}
 var seam: ImageTexture
 var flame_mesh: CylinderMesh
-var flame_mat: StandardMaterial3D
+var flame_mat: ShaderMaterial
 
 # ---------- текстуры ----------
 func make_tex() -> ImageTexture:
@@ -123,8 +125,8 @@ func make_tex() -> ImageTexture:
 			var hv := 1.0
 			var c := 0.9 + 0.1 * float(absi(hash(Vector2i(x / 16, y / 64))) % 100) / 100.0 - 0.05 * randf()
 			if ym < 2 or x % 16 < 1:
-				c = 0.2
-				hv = 0.0
+				c = 0.58
+				hv = 0.45
 			elif (ym == 5 or ym == 58) and x % 8 == 4:
 				c = 0.55
 				hv = 1.6
@@ -196,8 +198,11 @@ func mat(key: String, h: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = seam
 	m.albedo_color = cols[key]
-	m.metallic = .35
-	m.roughness = .45
+	m.metallic = .78 if key in ["g","k"] else .17
+	m.roughness = .32 if key == "g" else .56
+	m.normal_scale = .48
+	if h < .3:
+		m.albedo_texture = null
 	m.normal_enabled = true
 	m.normal_texture = seam_n
 	m.uv1_scale = Vector3(1, maxf(1.0, h / 3.0), 1)
@@ -213,13 +218,16 @@ func mi(mesh: Mesh, col: Color, pos: Vector3) -> MeshInstance3D:
 	return m
 
 func cyl(rt: float, rb: float, h: float, key: String, pos: Vector3) -> MeshInstance3D:
-	var c := CylinderMesh.new()
-	c.top_radius = rt
-	c.bottom_radius = rb
-	c.height = h
-	c.radial_segments = 32
+	var shape := Vector3(rt, rb, h)
+	if not cylinders.has(shape):
+		var c := CylinderMesh.new()
+		c.top_radius = rt
+		c.bottom_radius = rb
+		c.height = h
+		c.radial_segments = 32
+		cylinders[shape] = c
 	var m := MeshInstance3D.new()
-	m.mesh = c
+	m.mesh = cylinders[shape]
 	m.material_override = mat(key, h)
 	m.position = pos
 	return m
@@ -316,6 +324,20 @@ func mesh_part(id: String, hl: bool) -> Node3D:
 		"nose": n.add_child(cyl(0, 1.5, L, "w", Vector3(0, L / 2, 0)))
 		"tbox": n.add_child(box(3.0, L, 3.0, "o", Vector3(0, L / 2, 0)))
 		"truss": n.add_child(box(.25, L, 1.2, "g", Vector3(0, L / 2, 0)))
+	if id in ["tS","tM","tL"]:
+		for y in [.12, L - .12]:
+			n.add_child(cyl(1.53,1.53,.22,"k",Vector3.UP*y))
+		n.add_child(box(.16,L-.4,.1,"g",Vector3(0,L*.5,1.51)))
+	if id == "pod":
+		for side in [-1.0,1.0]:
+			var frame := box(.64,.55,.12,"g",Vector3(side*.48,1.52,.83))
+			frame.rotation = Vector3(-.36,side*.52,0)
+			n.add_child(frame)
+			var glass := box(.54,.44,.08,"k",frame.position + frame.basis.z*.07)
+			glass.rotation = frame.rotation
+			glass.material_override.albedo_color = Color(.05,.24,.39)
+			glass.material_override.roughness = .1
+			n.add_child(glass)
 	if hl:
 		for c in n.get_children():
 			if c is MeshInstance3D:
@@ -330,9 +352,10 @@ func _ready():
 	flame_mesh.top_radius = .5
 	flame_mesh.bottom_radius = 0
 	flame_mesh.height = 1
-	flame_mat = StandardMaterial3D.new()
-	flame_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	flame_mat.albedo_color = Color(1, .65, .15)
+	flame_mesh.cap_top = false
+	flame_mesh.radial_segments = 16
+	flame_mat = ShaderMaterial.new()
+	flame_mat.shader = preload("res://exhaust.gdshader")
 	parts = saved_parts.duplicate(true)
 	if parts.is_empty():
 		parts = [{"id": "pod", "x": 0.0, "y": 0.0, "sym": 1, "grp": 4}]
@@ -346,6 +369,7 @@ func _ready():
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-40, -30, 0)
 	add_child(sun)
+	sunlight = sun.basis.z
 	cam = Camera3D.new()
 	cam.far = 100000.0
 	add_child(cam)
@@ -367,25 +391,21 @@ func _ready():
 
 func build_sky():
 	var img := Image.create(2048, 1024, false, Image.FORMAT_RGBA8)
-	for i in 3200:
-		var b := randf_range(.45, 1.0)
-		img.set_pixel(randi() % 2048, randi() % 1024, Color(b, b, minf(1.0, b + .12), 1.0))
-	var sm := SphereMesh.new()
-	sm.radius = 1.0
-	sm.height = 2.0
-	sm.radial_segments = 48
-	sm.rings = 24
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.albedo_texture = ImageTexture.create_from_image(img)
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.cull_mode = BaseMaterial3D.CULL_FRONT
-	m.albedo_color = Color(1, 1, 1, 0)
-	stars = MeshInstance3D.new()
-	stars.mesh = sm
-	stars.material_override = m
-	stars.visible = false
-	add_child(stars)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 312
+	for i in 6500:
+		var b := rng.randf_range(.45, 1.0)
+		var tint := Color(.62,.81,1.0).lerp(Color(1.0,.86,.68), rng.randf())
+		var y := int(acos(rng.randf_range(-1.0,1.0)) * 1023.0 / PI)
+		img.set_pixel(rng.randi_range(0,2047), y, tint * b)
+	sky_mat.shader = preload("res://orbit.gdshader")
+	sky_mat.set_shader_parameter("atlas", ImageTexture.create_from_image(img))
+	sky_mat.set_shader_parameter("sunlight", sunlight)
+	env.sky = Sky.new()
+	env.sky.radiance_size = Sky.RADIANCE_SIZE_32
+	env.sky.sky_material = sky_mat
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+	env.background_mode = Environment.BG_SKY
 
 # ---------- сборка корабля ----------
 func part_mass(e) -> float:
@@ -420,12 +440,21 @@ func build_ship():
 				"F": d[4], "iv": d[5], "ia": d[6], "sol": d[8] == 1, "rad": d[7] == 1, "len": d[1], "node": node, "alive": true,
 				"T": 300.0, "A": 3.0 if d[7] == 1 else 7.0, "lim": LIM[p.id]}
 			if d[4] > 0.0:
-				var fl := MeshInstance3D.new()
-				fl.mesh = flame_mesh
-				fl.material_override = flame_mat
-				fl.visible = false
-				node.add_child(fl)
-				e["flame"] = fl
+				var jets := Node3D.new()
+				jets.visible = false
+				node.add_child(jets)
+				e["flame"] = jets
+				var width: float = {"eL":2.7,"eV":3.3,"eS":1.7,"eC":1.22}.get(p.id,1.0)
+				for j in (3 if p.id == "eC" else 1):
+					var fl := MeshInstance3D.new()
+					fl.mesh = flame_mesh
+					fl.material_override = flame_mat
+					fl.scale = Vector3(width,1,width)
+					fl.position.y = -.5
+					if p.id == "eC":
+						var angle := TAU*j/3.0
+						fl.position += Vector3(cos(angle),0,sin(angle))*.85
+					jets.add_child(fl)
 			if not gs.has(p.grp):
 				gs[p.grp] = {"fuel": 0.0, "cap": 0.0}
 			gs[p.grp].fuel += d[3]
@@ -873,17 +902,17 @@ func autopilot():
 # ---------- планета ----------
 func land_col(dir: Vector3, th: float, cn: FastNoiseLite, dn: FastNoiseLite) -> Color:
 	if th < 0.35:
-		return Color(1, 1, 1)
+		return Color(.24,.43,.19)
 	if th > 2.6:
 		return Color(.95, .97, 1.0)
 	var v := cn.get_noise_3d(dir.x, dir.y, dir.z)
 	var bl := clampf((th - 0.35) / 0.4, 0.0, 1.0)
 	v = lerpf(0.5, v, bl)
 	if v < -0.05:
-		return Color(.25, .5, .95)
+		return Color(.045, .23, .65)
 	if dn.get_noise_3d(dir.x, dir.y, dir.z) > 0.25:
 		return Color(1, .85, .55)
-	return Color(.95, 1, .9)
+	return Color(.18,.38,.16)
 
 func planet_mesh() -> ArrayMesh:
 	var ths: Array = [0.0]
@@ -938,28 +967,36 @@ func planet_mesh() -> ArrayMesh:
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	return am
 
+func tree_batch(mesh: CylinderMesh, material: Material) -> MultiMesh:
+	mesh.radial_segments = 8
+	mesh.material = material
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.mesh = mesh
+	batch.instance_count = 90
+	var trees := MultiMeshInstance3D.new()
+	trees.multimesh = batch
+	trees.visibility_range_end = 4500.0
+	planet.add_child(trees)
+	return batch
+
 func build_planet():
 	planet = MeshInstance3D.new()
 	planet.mesh = planet_mesh()
-	var m := StandardMaterial3D.new()
-	m.albedo_texture = ground_tex()
-	m.normal_enabled = true
-	m.normal_texture = ground_n
-	m.normal_scale = 1.4
-	m.vertex_color_use_as_albedo = true
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.roughness = 1.0
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://terrain.gdshader")
+	m.set_shader_parameter("soil", ground_tex())
+	m.set_shader_parameter("relief", ground_n)
 	planet.material_override = m
 	add_child(planet)
 	var sh := SphereMesh.new()
-	sh.radius = R + ATM
-	sh.height = 2.0 * (R + ATM)
+	sh.radius = R + 18000.0
+	sh.height = 2.0 * sh.radius
 	sh.radial_segments = 96
 	sh.rings = 48
-	var am := StandardMaterial3D.new()
-	am.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	am.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	am.albedo_color = Color(.35, .55, 1.0, .28)
+	var am := ShaderMaterial.new()
+	am.shader = preload("res://limb.gdshader")
+	am.set_shader_parameter("sunlight", sunlight)
 	var shell := MeshInstance3D.new()
 	shell.mesh = sh
 	shell.material_override = am
@@ -981,25 +1018,18 @@ func build_planet():
 	co.height = 6.0
 	var cm := StandardMaterial3D.new()
 	cm.albedo_color = Color(.08, .3, .1)
-	for i in 90:
+	var trunks := tree_batch(tr, tm)
+	var crowns := tree_batch(co, cm)
+	for i in trunks.instance_count:
 		var ang := rng.randf() * TAU
 		var dd := rng.randf_range(90.0, 800.0)
 		var bx := cos(ang) * dd
 		var bz := sin(ang) * dd
 		var by := sqrt(R * R - bx * bx - bz * bz)
 		var sc := rng.randf_range(.8, 1.6)
-		var a := MeshInstance3D.new()
-		a.mesh = tr
-		a.material_override = tm
-		a.position = Vector3(bx, by + 1.5 * sc - .2, bz)
-		a.scale = Vector3(sc, sc, sc)
-		planet.add_child(a)
-		var b := MeshInstance3D.new()
-		b.mesh = co
-		b.material_override = cm
-		b.position = Vector3(bx, by + (3.0 + 3.0) * sc - .2, bz)
-		b.scale = Vector3(sc, sc, sc)
-		planet.add_child(b)
+		var basis_tree := Basis.IDENTITY.scaled(Vector3.ONE * sc)
+		trunks.set_instance_transform(i, Transform3D(basis_tree, Vector3(bx, by + 1.5 * sc - .2, bz)))
+		crowns.set_instance_transform(i, Transform3D(basis_tree, Vector3(bx, by + 6.0 * sc - .2, bz)))
 	var btx := bld_tex()
 	for i in 12:
 		var ang := rng.randf() * TAU
@@ -1202,7 +1232,13 @@ func step(dt: float, inp: Vector3):
 			burn += thv * e.F / (e.iv * G0)
 			var rr: Vector3 = e.pos - com
 			tq += Vector3(-rr.z * F, 0.0, rr.x * F)
-		gs[act].fuel = maxf(0.0, gs[act].fuel - burn * dt)
+		var consumed: float = minf(gs[act].fuel, burn * dt)
+		if burn > 0.0 and dt > 0.0:
+			var fraction := consumed / (burn * dt)
+			T_now *= fraction
+			tq *= fraction
+			m -= consumed * .5
+			gs[act].fuel -= consumed
 	var g := -MU / (r * r * r)
 	var an := up * (T_now / m)
 	var sp := vel.length()
@@ -1237,10 +1273,14 @@ func step(dt: float, inp: Vector3):
 		thermal(dt, rho, sp, 1.0 if up.dot(vel) >= 0.0 else -1.0)
 	if w.length() > 1e-7:
 		bs = (Basis(w.normalized(), w.length() * dt) * bs).orthonormalized()
-	vel += a * dt
+	vel += a * (.5 * dt)
 	px += vel.x * dt
 	py += vel.y * dt
 	pz += vel.z * dt
+	# Второй полушаг с гравитацией в новой точке орбиты.
+	var r2 := px * px + py * py + pz * pz
+	var gravity := Vector3(px,py,pz) * (-MU / (r2 * sqrt(r2)))
+	vel += (gravity + an) * (.5 * dt)
 	t += dt
 	var fx := px + bs.y.x * low_dy
 	var fy := py + bs.y.y * low_dy
@@ -1293,6 +1333,8 @@ func _process(d: float):
 		for i in n:
 			if state != "":
 				break
+			if i > 0 and not wreck and T_now > 0.0:
+				recalc()
 			step(tot / n, inp)
 	h = sqrt(px * px + py * py + pz * pz) - R
 	ship.basis = bs
@@ -1309,10 +1351,11 @@ func _process(d: float):
 					pn.scale.x = move_toward(pn.scale.x, 1.0 if h > ATM else 0.12, d * 0.4)
 			if e.has("flame") and not wreck:
 				var on: bool = act > 0 and e.grp == act and gs[act].fuel > 0.0 and (e.sol or thr > 0.0)
-				var fl: MeshInstance3D = e.flame
-				fl.visible = on
-				fl.scale = Vector3(1, 2.0 + 8.0 * (1.0 if e.sol else thr), 1)
-				fl.position.y = -fl.scale.y / 2.0
+				var jets: Node3D = e.flame
+				jets.visible = on
+				if on:
+					var power := 1.0 if e.sol else thr
+					jets.scale.y = (1.0 + 6.0*power) * (1.0 + .45*smoothstep(0.0, ATM, h))
 	if debris.size() > 0:
 		var nn := Vector3(px, py, pz).normalized()
 		var r0 := sqrt(px * px + py * py + pz * pz)
@@ -1344,7 +1387,6 @@ func _process(d: float):
 			dbr.n.queue_free()
 			debris.erase(dbr)
 	var k := clampf((h - 4000.0) / 66000.0, 0.0, 1.0)
-	env.background_color = Color(.45, .65, .95).lerp(Color(.1, .2, .5), clampf(k * 2.0, 0.0, 1.0)).lerp(Color.BLACK, clampf(k * 2.0 - 1.0, 0.0, 1.0))
 	env.ambient_light_color = Color(.55, .58, .65).lerp(Color(.3, .3, .34), k)
 	if mode == "build":
 		cam_pitch = maxf(cam_pitch, asin(clampf((gy + 1.5) / cam_dist, -1.0, 1.0)))
@@ -1360,11 +1402,8 @@ func _process(d: float):
 	if calt < 1.5:
 		cam.position += cwp.normalized() * (1.5 - calt)
 	cam.look_at(Vector3.ZERO, Vector3.UP)
-	var sa := clampf((h - 30000.0) / 40000.0, 0.0, 1.0)
-	stars.visible = sa > 0.01
-	stars.material_override.albedo_color = Color(1, 1, 1, sa)
-	stars.position = cam.position
-	stars.scale = Vector3.ONE * cam.far * 0.7
+	sky_mat.set_shader_parameter("vacuum", smoothstep(4000.0, ATM, calt))
+	sky_mat.set_shader_parameter("zenith", cwp.normalized())
 	if mode != "fly":
 		return
 	var rv := Vector3(px, py, pz)
