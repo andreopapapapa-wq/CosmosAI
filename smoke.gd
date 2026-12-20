@@ -7,6 +7,9 @@ func run_flight():
 	var game = load("res://main.tscn").instantiate()
 	root.add_child(game)
 	await process_frame
+	if not game.has_method("launch"):
+		quit(1)
+		return
 	game.launch()
 	game.stage()
 	game.thr = 1.0

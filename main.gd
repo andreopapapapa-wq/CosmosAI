@@ -834,7 +834,6 @@ func thermal(dt: float, rho: float, sp: float, sgn: float):
 	var qs := 2.0e-3 * sqrt(rho / 0.5) * sp * sp * sp if hot else 0.0
 	var worst := 0.0
 	var dead := []
-		var air := exp(-maxf(h,0.0)/5600.0) if h < ATM else 0.0
 	for e in fp:
 		if not e.alive:
 			continue
